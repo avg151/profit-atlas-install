@@ -22,3 +22,10 @@ aside{border-top:1px solid #303945;margin-top:20px;padding-top:6px}
 details{margin-top:12px;font-size:14px;color:#c2cfe0}
 progress{accent-color:var(--mint)}
 #remove{border:0;background:transparent;font-size:14px;color:#ffaea8}
+
+#profile{display:flex;align-items:center;gap:10px;margin:14px 0}
+#profile img{border-radius:50%;background:#253541}
+#profile div{overflow-wrap:anywhere}
+#manual{background:none;border:0;color:var(--mint)}
+#signin small{text-align:center}
+form{border-top:1px solid #35404d;margin-top:14px}

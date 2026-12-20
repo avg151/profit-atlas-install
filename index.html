@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101319">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://profit-atlas-auth.avg151-atlas.workers.dev; img-src 'self' https://avatars.githubusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>ProFit Atlas</title>
   <link rel="manifest" href="atlas.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -16,11 +16,17 @@
 <body>
   <main>
     <header><img src="icon-192.png" width="52" height="52" alt="">ProFit <span>Atlas</span></header>
-    <h1>Ваше устройство</h1>
+    <h1>Вход в Atlas</h1>
+    <div id="profile" hidden><img width="44" height="44" alt=""><div><b></b><small></small></div></div>
     <p id="state" role="status">Проверяю сохранённые данные…</p>
     <progress hidden></progress>
     <a id="launch" class="primary" hidden href="app/">Открыть Atlas</a>
-    <form hidden>
+    <div id="signin" hidden>
+      <button class="primary" id="github">Войти через GitHub</button>
+      <small>Atlas запомнит вход на этом устройстве и будет проверять обновления при запуске.</small>
+      <button id="manual" aria-expanded="false" aria-controls="token">Войти с помощью токена</button>
+    </div>
+    <form hidden id="token">
       <label>Репозиторий GitHub<input name="repo" placeholder="владелец/репозиторий" required autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9-]+/[a-zA-Z0-9._\-]+"></label>
       <label>Токен на чтение<input name="secret" type="password" autocomplete="off" placeholder="github_pat_…" required></label>
       <p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Создать токен на GitHub ↗</a><br>Выберите только нужный репозиторий и разрешение Contents → Read-only.</p>
@@ -30,7 +36,7 @@
     </form>
     <div id="actions" hidden>
       <button id="refresh">Проверить обновления</button>
-      <button id="remove">Удалить локальные данные и доступ</button>
+      <button id="remove">Выйти и удалить данные с устройства</button>
       <details><summary>История изменений</summary><ul></ul></details>
     </div>
     <aside>

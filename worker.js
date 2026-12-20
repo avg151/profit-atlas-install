@@ -1,15 +1,17 @@
 const scope = self.registration.scope
-const shell = 'atlas-installer-v1'
+const shell = 'atlas-installer-v2'
 const local = path => new URL(path, scope).href
 const app = local('app/')
-const pages = ['', 'index.html', 'style.css', 'install.js', 'atlas.webmanifest', 'icon-192.png', 'icon-512.png']
+const pages = ['', 'index.html', 'style.css', 'install.js', 'auth.js', 'atlas.webmanifest', 'icon-192.png', 'icon-512.png']
 
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(shell)
   await cache.addAll(pages.map(path => new Request(local(path), { cache: 'reload' })))
   await self.skipWaiting()
 })()))
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
+self.addEventListener('activate', event => event.waitUntil(Promise.all([
+  caches.delete('atlas-installer-v1'), self.clients.claim()
+])))
 
 async function respond(url) {
   if (url.startsWith(app)) {
