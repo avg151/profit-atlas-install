@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101319">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>ProFit Atlas</title>
+  <link rel="manifest" href="atlas.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="install.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header><img src="icon-192.png" width="52" height="52" alt="">ProFit <span>Atlas</span></header>
+    <h1>Ваше устройство</h1>
+    <p id="state" role="status">Проверяю сохранённые данные…</p>
+    <progress hidden></progress>
+    <a id="launch" class="primary" hidden href="app/">Открыть Atlas</a>
+    <form hidden>
+      <label>Репозиторий GitHub<input name="repo" placeholder="владелец/репозиторий" required autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9-]+/[a-zA-Z0-9._\-]+"></label>
+      <label>Токен на чтение<input name="secret" type="password" autocomplete="off" placeholder="github_pat_…" required></label>
+      <p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Создать токен на GitHub ↗</a><br>Выберите только нужный репозиторий и разрешение Contents → Read-only.</p>
+      <label class="remember"><input type="checkbox" name="remember"> Проверять обновления при запуске</label>
+      <small>Включайте только на личном устройстве. Браузер сохранит доступ к репозиторию. Без этой настройки для обновления нужно ввести токен заново.</small>
+      <button class="primary">Загрузить Atlas</button>
+    </form>
+    <div id="actions" hidden>
+      <button id="refresh">Проверить обновления</button>
+      <button id="remove">Удалить локальные данные и доступ</button>
+      <details><summary>История изменений</summary><ul></ul></details>
+    </div>
+    <aside>
+      <button id="install" hidden>Установить приложение</button>
+      <details><summary>Как установить на другое устройство</summary>
+        <p>На новом устройстве откройте эту страницу. В Chrome выберите «Установить приложение» в меню. На iPhone и iPad откройте меню «Поделиться» в Safari и выберите «На экран Домой». Запустите Atlas с новой иконки и подключите репозиторий.</p>
+      </details>
+    </aside>
+  </main>
+</body>
+</html>
