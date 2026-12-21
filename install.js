@@ -1,4 +1,5 @@
-import { begin, finish, renew, logout } from './auth.js'
+import { credential, remember, vault, github, rotated } from './storage.js'
+import { begin, finish, logout } from './auth.js'
 
 const $ = selector => document.querySelector(selector)
 const form = $('form')
@@ -9,7 +10,7 @@ const launch = $('#launch')
 const progress = $('progress')
 const settings = new URL(location.href).searchParams.has('settings')
 const types = { js:'text/javascript', css:'text/css', html:'text/html', png:'image/png', md:'text/plain; charset=utf-8' }
-let control, current, db, prompt, running = false
+let control, current, prompt, running = false
 
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault()
@@ -19,57 +20,6 @@ window.addEventListener('beforeinstallprompt', e => {
 $('#install').onclick = async () => {
   await prompt.prompt()
   $('#install').hidden = true
-}
-
-function database() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open('atlas-credentials', 1)
-    req.onupgradeneeded = () => req.result.createObjectStore('device')
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-}
-
-function vault(operation, value) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('device', operation === 'get' ? 'readonly' : 'readwrite')
-    const store = tx.objectStore('device')
-    const request = operation === 'put' ? store.put(value, 'github') : store[operation]('github')
-    tx.oncomplete = () => resolve(request.result)
-    tx.onabort = () => reject(tx.error)
-  })
-}
-
-// This protects against copying the stored token alone. Scripts on this origin are trusted.
-async function remember(token) {
-  const key = await crypto.subtle.generateKey({name:'AES-GCM', length:256}, false, ['encrypt','decrypt'])
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const data = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, new TextEncoder().encode(JSON.stringify(token)))
-  await vault('put', {key, iv, data, format:2})
-}
-
-async function credential() {
-  const saved = await vault('get')
-  if (!saved) return
-  const {key, iv, data} = saved
-  const text = new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM', iv}, key, data))
-  return saved.format === 2 ? JSON.parse(text) : { access:text }
-}
-
-async function github(repo, token, path, raw = false) {
-  const res = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
-    headers: { Authorization:'Bearer ' + token, Accept:raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' },
-    redirect:'error', cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(45000)
-  })
-  if (!res.ok) {
-    if ([401,403,404].includes(res.status)) {
-      const error = Error('GitHub не предоставил доступ. Проверьте установку GitHub App или права токена. GitHub ' + res.status)
-      error.status = res.status
-      throw error
-    }
-    throw Error('GitHub ' + res.status + '. Повторите позже.')
-  }
-  return res
 }
 
 function display() {
@@ -86,7 +36,20 @@ function display() {
   launch.href = new URL('app/' + location.hash, base)
 }
 
+function exclusive(action) {
+  return navigator.locks ? navigator.locks.request('atlas-snapshot', action) : action()
+}
+
 async function download(repo, token) {
+  return exclusive(async () => {
+    const latest = await (await control.match(pointer))?.json()
+    if (current && !latest || latest && latest.repo !== repo) throw Error('Сеанс изменился. Откройте Atlas заново.')
+    current = latest && await caches.has(latest.cache) ? latest : null
+    return installSnapshot(repo, token)
+  })
+}
+
+async function installSnapshot(repo, token) {
   const { sha } = await (await github(repo, token, 'commits/atlas-dist')).json()
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Нет версии для установки.')
   if (current?.sha === sha) return 0
@@ -95,41 +58,55 @@ async function download(repo, token) {
   if (manifest.schema !== 1 || !Array.isArray(manifest.files) || !Array.isArray(manifest.history) ||
       !/^[a-f0-9]{40}$/.test(manifest.revision) || !['index.html','ScreenMap.html','Roadmap.md','Architecture.md']
         .every(name => manifest.files.some(f => f.path === name))) throw Error('Неполная публикация Atlas.')
-  const cache = 'atlas-files-' + crypto.randomUUID()
-  const stage = await caches.open(cache)
-  const oldCache = current?.cache
-  const prior = current && await caches.open(current.cache)
-  const hashes = new Map(current?.files.map(f => [f.path, f.sha256]))
-  let count = 0
-  progress.max = manifest.files.length
+  // Reuse legacy URL keys in place. New objects have immutable keys, so a failed
+  // transfer cannot overwrite the active version and a retry can resume.
+  const cache = current?.cache || 'atlas-files-' + crypto.randomUUID()
+  const store = await caches.open(cache)
+  const existing = new Set((await store.keys()).map(request => request.url))
+  const available = new Map()
+  const identity = f => f.sha256 + '.' + f.path.split('.').pop()
+  for (const item of current?.files || []) {
+    const key = item.key || new URL('app/' + item.path, base).href
+    if (existing.has(key)) available.set(identity(item), key)
+  }
+  const missing = new Map()
+  const paths = new Set()
+  const files = manifest.files.map(item => {
+    const {path, size, sha256} = item
+    if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.(js|css|html|png|md)$/.test(path) ||
+        paths.has(path) || !Number.isSafeInteger(size) || size < 0 || !/^[a-f0-9]{64}$/.test(sha256))
+      throw Error('Недопустимый файл в публикации.')
+    paths.add(path)
+    const id = identity(item)
+    const key = available.get(id) || new URL('objects/' + id, base).href
+    if (!existing.has(key) && !missing.has(key)) missing.set(key, item)
+    return {path, size, sha256, key}
+  })
+  progress.max = missing.size || 1
   progress.value = 0
-  progress.hidden = false
+  progress.hidden = !missing.size
   try {
-    for (const {path, size, sha256} of manifest.files) {
-      if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.(js|css|html|png|md)$/.test(path)) throw Error('Недопустимый путь.')
-      const url = new URL('app/' + path, base)
-      let response = hashes.get(path) === sha256 && await prior?.match(url)
-      if (!response) {
-        message('Загружаю файлы · ' + (progress.value + 1) + ' из ' + progress.max)
-        const bytes = await (await file(path)).arrayBuffer()
-        const digest = await crypto.subtle.digest('SHA-256', bytes)
-        const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join('')
-        if (bytes.byteLength !== size || hash !== sha256) throw Error('Файл не прошёл проверку. Повторите загрузку.')
-        response = new Response(bytes, { headers:{ 'Content-Type':types[path.split('.').pop()], 'Cache-Control':'no-store' } })
-        count++
-      }
-      await stage.put(url, response)
+    for (const [key, {path, size, sha256}] of missing) {
+      message('Загружаю изменения · ' + (progress.value + 1) + ' из ' + missing.size)
+      const bytes = await (await file(path)).arrayBuffer()
+      const digest = await crypto.subtle.digest('SHA-256', bytes)
+      const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join('')
+      if (bytes.byteLength !== size || hash !== sha256) throw Error('Файл не прошёл проверку. Повторите загрузку.')
+      await store.put(key, new Response(bytes, { headers:{
+        'Content-Type':types[path.split('.').pop()], 'Cache-Control':'no-store'
+      } }))
       progress.value++
     }
-    const next = { ...manifest, cache, sha, repo }
+    const next = { ...manifest, files, cache, sha, repo }
     await control.put(pointer, Response.json(next))
     current = next
   } catch (error) {
-    await caches.delete(cache)
+    if (!current) await caches.delete(cache)
     throw error
   }
-  if (prior) await caches.delete(oldCache).catch(() => {})
-  return count
+  const keep = new Set(files.map(item => item.key))
+  for (const key of existing) if (!keep.has(key)) await store.delete(key).catch(() => {})
+  return missing.size
 }
 
 function account(saved) {
@@ -147,18 +124,6 @@ function signIn(manual = false) {
   $('#signin').hidden = false
   $('#manual').setAttribute('aria-expanded', String(manual))
   form.hidden = !manual
-}
-
-async function rotated(saved) {
-  const refresh = async () => {
-    const latest = await credential()
-    if (!latest?.profile || latest.profile.id !== saved.profile.id) throw Error('Войдите через GitHub заново.')
-    if (latest.access !== saved.access) return latest
-    const fresh = await renew(saved)
-    await remember(fresh)
-    return fresh
-  }
-  return navigator.locks ? navigator.locks.request('atlas-github-token', refresh) : refresh()
 }
 
 async function sync(saved, automatic = false) {
@@ -185,7 +150,7 @@ async function sync(saved, automatic = false) {
     }
     display()
     account(saved)
-    if (!settings) location.replace(launch.href)
+    if (!settings || new URL(location.href).searchParams.has('apply')) location.replace(launch.href)
     else message('Atlas ' + current.version + (count ? ' · загружено файлов: ' + count : ' · обновлений нет'))
   } catch (e) {
     display()
@@ -199,9 +164,8 @@ async function sync(saved, automatic = false) {
 
 async function start() {
   if (!('serviceWorker' in navigator)) throw Error('Откройте Atlas по HTTPS в обычном окне браузера.')
-  await navigator.serviceWorker.register('./worker.js', { updateViaCache:'none' })
+  if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register('./worker.js', { updateViaCache:'none' })
   await navigator.serviceWorker.ready
-  db = await database()
   control = await caches.open('atlas-settings')
   current = await (await control.match(pointer))?.json()
   if (current && !await caches.has(current.cache)) current = null
@@ -209,6 +173,10 @@ async function start() {
   form.elements.repo.value = current?.repo || params.get('repo') || ''
   form.elements.repo.readOnly = !!current
   display()
+  if (current && !settings && !params.has('code') && !params.has('error')) {
+    location.replace(launch.href)
+    return
+  }
   const saved = await credential().catch(() => null)
   account(saved)
   if (params.has('code') || params.has('error')) {
@@ -226,12 +194,8 @@ async function start() {
     signIn()
     return
   }
-  if (settings) {
-    if (!saved?.profile) signIn()
-    return
-  }
-  if (navigator.onLine && saved) await sync(saved, true)
-  else location.replace(launch.href)
+  if (params.has('apply') && saved) await sync(saved, true)
+  else if (!saved?.profile) signIn()
 }
 
 $('#github').onclick = async () => {
@@ -262,9 +226,11 @@ $('#remove').onclick = async () => {
   $('#actions').hidden = true
   message('Удаляю локальные данные…')
   const saved = await credential().catch(() => null)
-  await vault('delete')
-  await control.delete(pointer)
-  for (const key of await caches.keys()) if (key.startsWith('atlas-files-')) await caches.delete(key)
+  await exclusive(async () => {
+    await vault('delete')
+    await control.delete(pointer)
+    for (const key of await caches.keys()) if (key.startsWith('atlas-files-')) await caches.delete(key)
+  })
   await logout(saved)
   location.replace(base.href)
 }
